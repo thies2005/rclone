@@ -9,12 +9,15 @@ This is **`thies2005/rclone`**, a downstream fork of upstream
 set of **custom enhancements to the `internxt` backend** that are not (yet)
 in upstream, while otherwise staying in lock-step with upstream releases.
 
-Everything outside `backend/internxt/` is intended to be byte-for-byte
+Except for the optional `nogui` command import split in `cmd/all/`,
+everything outside `backend/internxt/` is intended to be byte-for-byte
 identical to an upstream release tag (the only other fork-owned files are
 this `AGENTS.md` and the `--internxt-totp-secret` section of
 `docs/content/internxt.md`; upstream ships its own AGENTS.md which ours
-replaces). **Do not modify non-internxt code** unless you are pulling it
-in from upstream.
+replaces). Preserve `cmd/all/gui.go` with its `!nogui` constraint when merging
+upstream: CloudBridge builds with `noselfupdate,nogui` to omit the unused
+embedded web UI. Default builds still include the GUI command.
+**Do not modify other non-internxt code** unless you are pulling it in from upstream.
 
 ## Remotes
 
