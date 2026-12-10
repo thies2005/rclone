@@ -24,6 +24,7 @@ rclone [flags]
 ```
       --alias-description string                            Description of the remote
       --alias-remote string                                 Remote or path to alias
+      --allow-https-downgrade                               Follow redirects from HTTPS to HTTP (insecure)
       --archive-description string                          Description of the remote
       --archive-remote string                               Remote to wrap to read archives from
       --ask-password                                        Allow prompt for password for encrypted configuration (default true)
@@ -50,6 +51,7 @@ rclone [flags]
       --azureblob-encoding Encoding                         The encoding for the backend (default Slash,BackSlash,Del,Ctl,RightPeriod,InvalidUtf8)
       --azureblob-endpoint string                           Endpoint for the service
       --azureblob-env-auth                                  Read credentials from runtime (environment variables, CLI or MSI)
+      --azureblob-hns Tristate                              Set if the storage account has a hierarchical namespace (default unset)
       --azureblob-key string                                Storage Account Shared Key
       --azureblob-list-chunk int                            Size of blob list (default 5000)
       --azureblob-list-parallelism int                      Number of parallel shards to list a directory with
@@ -191,7 +193,7 @@ rclone [flags]
       --combine-upstreams SpaceSepList                      Upstreams for combining
       --compare-dest stringArray                            Include additional server-side paths during comparison
       --compress-description string                         Description of the remote
-      --compress-level string                               GZIP (levels -2 to 9):
+      --compress-level int                                  GZIP (levels -2 to 9): (default -1)
       --compress-mode string                                Compression mode (default "gzip")
       --compress-ram-cache-limit SizeSuffix                 Some remotes don't allow the upload of files with unknown size (default 20Mi)
       --compress-remote string                              Remote to compress
@@ -226,6 +228,12 @@ rclone [flags]
       --doi-doi string                                      The DOI or the doi.org URL
       --doi-doi-resolver-api-url string                     The URL of the DOI resolver API to use
       --doi-provider string                                 DOI provider
+      --dosya-api-key string                                Your API Key, get it from https://dosya.dev/profile under "API keys"
+      --dosya-api-url string                                API base URL (default "https://api.dosya.dev")
+      --dosya-description string                            Description of the remote
+      --dosya-encoding Encoding                             The encoding for the backend (default Slash,LtGt,DoubleQuote,SingleQuote,BackSlash,Del,Ctl,LeftSpace,RightSpace,InvalidUtf8,Dot)
+      --dosya-upload-concurrency int                        Concurrency for multipart uploads (default 4)
+      --dosya-workspace-id string                           Your workspace ID
       --drime-access-token string                           API Access token
       --drime-chunk-size SizeSuffix                         Chunk size to use for uploading (default 5Mi)
       --drime-description string                            Description of the remote
@@ -389,6 +397,7 @@ rclone [flags]
       --ftp-socks-proxy string                              Socks 5 proxy host
       --ftp-tls                                             Use Implicit FTPS (FTP over TLS)
       --ftp-tls-cache-size int                              Size of TLS session cache for all control and data connections (default 32)
+      --ftp-trust-pasv-ip                                   Trust the IP address in the server's PASV reply
       --ftp-user string                                     FTP username (default "$USER")
       --ftp-writing-mdtm                                    Use MDTM to set modification time (VsFtpd quirk)
       --gcs-access-token string                             Short-lived access token
@@ -472,6 +481,8 @@ rclone [flags]
       --http-headers CommaSepList                           Set HTTP headers for all transactions
       --http-no-escape                                      Do not escape URL metacharacters in path names
       --http-no-head                                        Don't use HEAD requests
+      --http-no-head-size SizeSuffix                        Set the reported file size for --http-no-head (default off)
+      --http-no-head-time Time                              Set a default modification time for --http-no-head (default off)
       --http-no-slash                                       Set this if the site doesn't end directories with /
       --http-proxy string                                   HTTP proxy URL
       --http-url string                                     URL of HTTP host to connect to
@@ -537,14 +548,27 @@ rclone [flags]
       --jottacloud-client-id string                         OAuth Client Id
       --jottacloud-client-secret string                     OAuth Client Secret
       --jottacloud-description string                       Description of the remote
+      --jottacloud-device string                            Device to use
       --jottacloud-encoding Encoding                        The encoding for the backend (default Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,Percent,Del,Ctl,InvalidUtf8,Dot)
       --jottacloud-hard-delete                              Delete files permanently rather than putting them into the trash
       --jottacloud-md5-memory-limit SizeSuffix              Files bigger than this will be cached on disk to calculate the MD5 if required (default 10Mi)
+      --jottacloud-mountpoint string                        Mountpoint to use
       --jottacloud-no-versions                              Avoid server side versioning by deleting files and recreating files instead of overwriting them
       --jottacloud-token string                             OAuth Access Token as a JSON blob
       --jottacloud-token-url string                         Token server url
       --jottacloud-trashed-only                             Only show files that are in the trash
       --jottacloud-upload-resume-limit SizeSuffix           Files bigger than this can be resumed if the upload fail's (default 10Mi)
+      --kdrive-auth-url string                              Auth server URL
+      --kdrive-chunk-size SizeSuffix                        Files above this size are uploaded in chunks of this size (default 20Mi)
+      --kdrive-client-id string                             OAuth Client Id
+      --kdrive-description string                           Description of the remote
+      --kdrive-drive-id string                              ID of the kDrive to use
+      --kdrive-encoding Encoding                            The encoding for the backend (default Slash,Del,Ctl,LeftSpace,RightSpace,InvalidUtf8,Dot)
+      --kdrive-endpoint string                              The API endpoint to use
+      --kdrive-root-folder-id string                        The folder to use as root
+      --kdrive-token string                                 OAuth Access Token as a JSON blob
+      --kdrive-token-url string                             Token server url
+      --kdrive-upload-concurrency int                       Concurrency for chunked uploads (default 4)
       --koofr-description string                            Description of the remote
       --koofr-encoding Encoding                             The encoding for the backend (default Slash,BackSlash,Del,Ctl,InvalidUtf8,Dot)
       --koofr-endpoint string                               The Koofr API endpoint to use
@@ -697,6 +721,7 @@ rclone [flags]
       --onedrive-root-folder-id string                      ID of the root folder
       --onedrive-server-side-across-configs                 Deprecated: use --server-side-across-configs instead
       --onedrive-tenant string                              ID of the service principal's tenant. Also called its directory ID
+      --onedrive-tenant-api-version string                  The SharePoint API version to use with tenant_url (default "v2.0")
       --onedrive-tenant-url string                          The tenant URL for non-admin OneDrive access
       --onedrive-token string                               OAuth Access Token as a JSON blob
       --onedrive-token-url string                           Token server url
@@ -706,12 +731,12 @@ rclone [flags]
       --oos-compartment string                              Specify compartment OCID, if you need to list buckets
       --oos-config-file string                              Path to OCI config file (default "~/.oci/config")
       --oos-config-profile string                           Profile name inside the oci config file (default "Default")
-      --oos-copy-cutoff SizeSuffix                          Cutoff for switching to multipart copy (default 4.656Gi)
+      --oos-copy-cutoff SizeSuffix                          Cutoff for switching to multipart copy (default 4999610368B)
       --oos-copy-timeout Duration                           Timeout for copy (default 1m0s)
       --oos-decompress                                      If set this will decompress gzip encoded objects
       --oos-description string                              Description of the remote
       --oos-disable-checksum                                Don't store MD5 checksum with object metadata
-      --oos-encoding Encoding                               The encoding for the backend (default Slash,InvalidUtf8,Dot)
+      --oos-encoding Encoding                               The encoding for the backend (default Slash,CrLf,InvalidUtf8,Dot)
       --oos-endpoint string                                 Endpoint for Object storage API
       --oos-leave-parts-on-error                            If true avoid calling abort upload on a failure, leaving all successfully uploaded parts for manual recovery
       --oos-max-upload-parts int                            Maximum number of parts in a multipart upload (default 10000)
@@ -812,12 +837,13 @@ rclone [flags]
       --quatrix-encoding Encoding                           The encoding for the backend (default Slash,BackSlash,Del,Ctl,InvalidUtf8,Dot)
       --quatrix-hard-delete                                 Delete files permanently rather than putting them into the trash
       --quatrix-host string                                 Host name of Quatrix account
-      --quatrix-maximal-summary-chunk-size SizeSuffix       The maximal summary for all chunks. It should not be less than 'transfers'*'minimal_chunk_size' (default 95.367Mi)
-      --quatrix-minimal-chunk-size SizeSuffix               The minimal size for one chunk (default 9.537Mi)
+      --quatrix-maximal-summary-chunk-size SizeSuffix       The maximal summary for all chunks. It should not be less than 'transfers'*'minimal_chunk_size' (default 100000000B)
+      --quatrix-minimal-chunk-size SizeSuffix               The minimal size for one chunk (default 10000000B)
       --quatrix-skip-project-folders                        Skip project folders in operations
   -q, --quiet                                               Print as little stuff as possible
       --rc                                                  Enable the remote control server
       --rc-addr stringArray                                 IPaddress:Port or :Port to bind server to (default localhost:5572)
+      --rc-allow-host stringArray                           Extra host name accepted in the Host header of unauthenticated requests over loopback
       --rc-allow-origin string                              Origin which cross-domain request (CORS) can be executed from
       --rc-baseurl string                                   Prefix for URLs - leave blank for root
       --rc-cert string                                      TLS PEM key (concatenation of certificate and CA certificate)
@@ -842,11 +868,6 @@ rclone [flags]
       --rc-template string                                  User-specified template
       --rc-user string                                      User name for authentication
       --rc-user-from-header string                          User name from a defined HTTP header
-      --rc-web-fetch-url string                             URL to fetch the releases for webgui (default "https://api.github.com/repos/rclone/rclone-webui-react/releases/latest")
-      --rc-web-gui                                          Launch WebGUI on localhost
-      --rc-web-gui-force-update                             Force update to latest version of web gui
-      --rc-web-gui-no-open-browser                          Don't open the browser automatically
-      --rc-web-gui-update                                   Check and update to latest version of web gui
       --refresh-times                                       Refresh the modtime of remote files
       --retries int                                         Retry operations this many times if they fail (default 3)
       --retries-sleep Duration                              Interval between retrying operations if they fail, e.g. 500ms, 60s, 5m (0 to disable) (default 0s)
@@ -856,7 +877,7 @@ rclone [flags]
       --s3-bucket-object-lock-enabled                       Enable Object Lock when creating new buckets
       --s3-bypass-governance-retention                      Allow deleting or modifying objects locked with GOVERNANCE mode
       --s3-chunk-size SizeSuffix                            Chunk size to use for uploading (default 5Mi)
-      --s3-copy-cutoff SizeSuffix                           Cutoff for switching to multipart copy (default 4.656Gi)
+      --s3-copy-cutoff SizeSuffix                           Cutoff for switching to multipart copy (default 4999610368B)
       --s3-decompress                                       If set this will decompress gzip encoded objects
       --s3-description string                               Description of the remote
       --s3-directory-bucket                                 Set to use AWS Directory Buckets
@@ -947,7 +968,7 @@ rclone [flags]
       --sftp-disable-concurrent-reads                       If set don't use concurrent reads
       --sftp-disable-concurrent-writes                      If set don't use concurrent writes
       --sftp-disable-hashcheck                              Disable the execution of SSH commands to determine if remote file hashing is available
-      --sftp-encoding Encoding                              The encoding for the backend (default Slash,Del,Ctl,Dot)
+      --sftp-encoding Encoding                              The encoding for the backend (default Slash,Dot)
       --sftp-hashes CommaSepList                            Comma separated list of supported checksum types
       --sftp-host string                                    SSH host to connect to
       --sftp-host-key-algorithms SpaceSepList               Space separated list of host key algorithms, ordered by preference
@@ -962,6 +983,7 @@ rclone [flags]
       --sftp-known-hosts-file string                        Optional path to known_hosts file
       --sftp-macs SpaceSepList                              Space separated list of MACs (message authentication code) algorithms, ordered by preference
       --sftp-md5sum-command string                          The command used to read MD5 hashes
+      --sftp-multithread-upload                             Set this to use multi-thread (multi-connection) uploads
       --sftp-pass string                                    SSH password, leave blank to use ssh-agent (obscured)
       --sftp-path-override string                           Override path used by SSH shell commands
       --sftp-pin-host-key                                   Pin the server host key on first connection (Trust On First Use)
@@ -1026,6 +1048,7 @@ rclone [flags]
       --smb-spn string                                      Service principal name
       --smb-use-kerberos                                    Use Kerberos authentication
       --smb-user string                                     SMB username
+      --smb-workstation string                              Workstation name sent in NTLM authentication
       --stats Duration                                      Interval between printing stats, e.g. 500ms, 60s, 5m (0 to disable) (default 1m0s)
       --stats-file-name-length int                          Max file name length in stats (0 for no limit) (default 45)
       --stats-log-level LogLevel                            Log level to show --stats output DEBUG|INFO|NOTICE|ERROR (default INFO)
@@ -1109,7 +1132,7 @@ rclone [flags]
       --use-json-log                                        Use json log format
       --use-mmap                                            Use mmap allocator (see docs)
       --use-server-modtime                                  Use server modified time instead of object metadata
-      --user-agent string                                   Set the user-agent to a specified string (default "rclone/v1.75.2")
+      --user-agent string                                   Set the user-agent to a specified string (default "rclone/v1.76.1-beta.10876.4df1c4741.v1.76-stable")
   -v, --verbose count                                       Print lots more stuff (repeat for more)
   -V, --version                                             Print the version number
       --webdav-auth-redirect                                Preserve authentication on redirect
@@ -1127,6 +1150,7 @@ rclone [flags]
       --webdav-url string                                   URL of http host to connect to
       --webdav-user string                                  User name
       --webdav-vendor string                                Name of the WebDAV site/service/software you are using
+      --yandex-app-folder                                   Use the application folder as the root
       --yandex-auth-url string                              Auth server URL
       --yandex-client-credentials                           Use client credentials OAuth flow
       --yandex-client-id string                             OAuth Client Id
@@ -1185,6 +1209,7 @@ rclone [flags]
 * [rclone gitannex](/commands/rclone_gitannex/)	 - Speaks with git-annex over stdin/stdout.
 * [rclone gui](/commands/rclone_gui/)	 - Open the web based GUI.
 * [rclone hashsum](/commands/rclone_hashsum/)	 - Produces a hashsum file for all the objects in the path.
+* [rclone index](/commands/rclone_index/)	 - Write static directory listings into a remote.
 * [rclone link](/commands/rclone_link/)	 - Generate public link to file/folder.
 * [rclone listremotes](/commands/rclone_listremotes/)	 - List all the remotes in the config file and defined in environment variables.
 * [rclone ls](/commands/rclone_ls/)	 - List the objects in the path with size and path.

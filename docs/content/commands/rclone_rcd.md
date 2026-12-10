@@ -30,6 +30,12 @@ IPs.  By default it only listens on localhost.  You can use port
 If you set `--rc-addr` to listen on a public or LAN accessible IP address
 then using Authentication is advised - see the next section for info.
 
+Note that a server without authentication is not private just because
+it only listens on localhost. A web page open in a browser on the same
+machine can use DNS rebinding to point its own domain name at 127.0.0.1
+and then read from, and write to, the server. To prevent this use
+authentication or a unix socket.
+
 You can use a unix socket by setting the url to `unix:///path/to/socket`
 or just by using an absolute path name.
 
@@ -123,6 +129,13 @@ to be used within the template to server pages:
 | .Sort       |              | The current sort used. This is changeable via '?sort=' parameter. Possible values: namedirfirst, name, size, time (default namedirfirst). |
 | .Order      |              | The current ordering used. This is changeable via '?order=' parameter. Possible values: asc, desc (default asc). |
 | .Query      |              | Currently unused. |
+| .Path       |              | The path of the directory from the root with leading and trailing slashes, e.g. '/dir/'. |
+| .IsRoot     |              | Boolean for if this is the root directory. |
+| .UpLink     |              | The link to the parent directory. |
+| .Static     |              | Boolean for if the listing is being written as a static page by rclone index. |
+| .NumDirs    |              | The number of directories in the listing. |
+| .NumFiles   |              | The number of files in the listing. |
+| .TotalSize  |              | The total size in bytes of the files in the listing. |
 | .Breadcrumb |              | Allows for creating a relative navigation. |
 |             | .Link        | The link of the Text relative to the root. |
 |             | .Text        | The Name of the directory. |
@@ -132,6 +145,7 @@ to be used within the template to server pages:
 |             | .IsDir       | Boolean for if an entry is a directory or not. |
 |             | .Size        | Size in bytes of the entry. |
 |             | .ModTime     | The UTC timestamp of an entry. |
+|             | .MimeType    | The MIME type of an entry guessed from its name, or 'inode/directory'. |
 
 The server also makes the following functions available so that they can be used
 within the template. These functions help extend the options for dynamic
@@ -156,9 +170,11 @@ username provided in the configured header with `--user-from-header`  (e.g., `--
 Ensure the proxy is trusted and headers cannot be spoofed, as misconfiguration
 may lead to unauthorized access.
 
-If either of the above authentication methods is not configured and client
-certificates are required by the `--client-ca` flag passed to the server, the
-client certificate common name will be considered as the username.
+If none of the above authentication methods are configured and client
+certificates are required by the `--rc-client-ca` flag passed to the server, the
+client certificate common name will be considered as the username. Only the
+client's own certificate is used for this and it is refused if it has no common
+name.
 
 Use `--rc-htpasswd /path/to/htpasswd` to provide an htpasswd file.  This is
 in standard apache format and supports MD5, SHA1 and BCrypt for basic
@@ -171,6 +187,10 @@ touch htpasswd
 htpasswd -B htpasswd user
 htpasswd -B htpasswd anotherUser
 ```
+
+Use the same hash format and cost for every entry in the file. If the
+entries differ, the time taken to reject a wrong password can reveal
+which usernames exist.
 
 The password file can be updated while rclone is running.
 
@@ -206,6 +226,7 @@ Flags to control the Remote Control API
 ```text
       --rc                                 Enable the remote control server
       --rc-addr stringArray                IPaddress:Port or :Port to bind server to (default localhost:5572)
+      --rc-allow-host stringArray          Extra host name accepted in the Host header of unauthenticated requests over loopback
       --rc-allow-origin string             Origin which cross-domain request (CORS) can be executed from
       --rc-baseurl string                  Prefix for URLs - leave blank for root
       --rc-cert string                     TLS PEM key (concatenation of certificate and CA certificate)
@@ -230,11 +251,6 @@ Flags to control the Remote Control API
       --rc-template string                 User-specified template
       --rc-user string                     User name for authentication
       --rc-user-from-header string         User name from a defined HTTP header
-      --rc-web-fetch-url string            URL to fetch the releases for webgui (default "https://api.github.com/repos/rclone/rclone-webui-react/releases/latest")
-      --rc-web-gui                         Launch WebGUI on localhost
-      --rc-web-gui-force-update            Force update to latest version of web gui
-      --rc-web-gui-no-open-browser         Don't open the browser automatically
-      --rc-web-gui-update                  Check and update to latest version of web gui
 ```
 
 ## See Also

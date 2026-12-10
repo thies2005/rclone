@@ -18,6 +18,7 @@ import (
 	"github.com/rclone/rclone/backend/seafile/api"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config"
+	"github.com/rclone/rclone/fs/config/configfile"
 	"github.com/rclone/rclone/fs/config/configmap"
 	"github.com/rclone/rclone/fs/config/configstruct"
 	"github.com/rclone/rclone/fs/config/obscure"
@@ -30,6 +31,7 @@ import (
 	"github.com/rclone/rclone/lib/pacer"
 	"github.com/rclone/rclone/lib/random"
 	"github.com/rclone/rclone/lib/rest"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -205,7 +207,7 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 		opt:           *opt,
 		endpoint:      u,
 		endpointURL:   u.String(),
-		srv:           rest.NewClient(fshttp.NewClient(ctx)).SetRoot(u.String()),
+		srv:           rest.NewClient(newClient(ctx)).SetRoot(u.String()),
 		pacer:         getPacer(ctx, opt.URL),
 	}
 	f.features = (&fs.Features{
@@ -275,6 +277,9 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 			}
 			// And remove the public link feature
 			f.features.PublicLink = nil
+			// Encrypted libraries ignore Range so every chunk
+			// would download the file from the start
+			f.features.NoMultiThreading = true
 
 			// renew the library password every 45 minutes
 			f.renew = NewRenew(45*time.Minute, func() error {
@@ -360,7 +365,7 @@ func Config(ctx context.Context, name string, m configmap.Mapper, config fs.Conf
 		m.Set(configPassword, obscure.MustObscure(password))
 		return fs.ConfigGoto("2fa")
 	case "2fa":
-		return fs.ConfigInput("2fa_do", "config_2fa", "Two-factor authentication: please enter your 2FA code")
+		return fs.ConfigInputSensitive("2fa_do", "config_2fa", "Two-factor authentication: please enter your 2FA code")
 	case "2fa_do":
 		code := config.Result
 		if code == "" {
@@ -369,10 +374,10 @@ func Config(ctx context.Context, name string, m configmap.Mapper, config fs.Conf
 
 		// Create rest client for getAuthorizationToken
 		url := u.String()
-		if !strings.HasPrefix(url, "/") {
+		if !strings.HasSuffix(url, "/") {
 			url += "/"
 		}
-		srv := rest.NewClient(fshttp.NewClient(ctx)).SetRoot(url)
+		srv := rest.NewClient(newClient(ctx)).SetRoot(url)
 
 		// We loop asking for a 2FA code
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -384,6 +389,11 @@ func Config(ctx context.Context, name string, m configmap.Mapper, config fs.Conf
 		}
 		if token == "" {
 			return fs.ConfigConfirm("2fa_error", true, "config_retry", "Authentication failed - no token returned.\n\nTry Again?")
+		}
+		// The server controls the token so check the config file can store it
+		token = strings.TrimRight(token, "\r\n")
+		if token == "" || configfile.CheckValue(token) != nil {
+			return fs.ConfigConfirm("2fa_error", true, "config_retry", "Authentication failed - invalid token returned.\n\nTry Again?")
 		}
 		// Let's save the token into the configuration
 		m.Set(configAuthToken, token)
@@ -398,6 +408,17 @@ func Config(ctx context.Context, name string, m configmap.Mapper, config fs.Conf
 		return nil, errors.New("2fa authentication failed")
 	}
 	return nil, fmt.Errorf("unknown state %q", config.State)
+}
+
+// newClient returns the HTTP client used to talk to the Seafile API.
+//
+// It refuses redirects which downgrade HTTPS to plaintext HTTP as
+// following one would send the authorization token, or the password
+// during configuration, in cleartext.
+func newClient(ctx context.Context) *http.Client {
+	client := fshttp.NewClient(ctx)
+	client.CheckRedirect = rest.RefuseHTTPSDowngradeRedirectFn
+	return client
 }
 
 // Shutdown the Fs
@@ -1169,7 +1190,11 @@ func (f *Fs) mkLibrary(ctx context.Context, libraryName, password string) error 
 	return nil
 }
 
-// splitPath returns the library name and the full path inside the library
+// splitPath returns the library name and the full path inside the library.
+//
+// The path is returned in NFC: Seafile stores names in NFC whatever form it
+// is given but looks them up byte for byte. Library names are stored verbatim
+// so they are left untouched.
 func (f *Fs) splitPath(dir string) (library, folder string) {
 	library = f.libraryName
 	folder = dir
@@ -1180,6 +1205,7 @@ func (f *Fs) splitPath(dir string) (library, folder string) {
 		// Adds the root folder to the path to get a full path
 		folder = path.Join(f.rootDirectory, folder)
 	}
+	folder = norm.NFC.String(folder)
 	return
 }
 

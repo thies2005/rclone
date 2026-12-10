@@ -610,7 +610,7 @@ Properties:
 - Config:      encoding
 - Env Var:     RCLONE_OOS_ENCODING
 - Type:        Encoding
-- Default:     Slash,InvalidUtf8,Dot
+- Default:     Slash,CrLf,InvalidUtf8,Dot
 
 #### --oos-leave-parts-on-error
 
@@ -823,7 +823,7 @@ change the name of an object.
 rclone backend rename remote: [options] [<arguments>+]
 ```
 
-This command can be used to rename a object.
+This command can be used to rename an object.
 
 Usage example:
 

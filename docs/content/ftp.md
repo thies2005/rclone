@@ -119,7 +119,7 @@ string as a password, although it is common to use either the password
 "anonymous" or "guest". Some servers require the use of a valid e-mail
 address as password.
 
-Using [on-the-fly](#backend-path-to-dir) or
+Using [on-the-fly](/docs/#backend-path-to-dir) or
 [connection string](/docs/#connection-strings) remotes makes it easy to access
 such servers, without requiring any configuration in advance. The following
 are examples of that:
@@ -376,6 +376,31 @@ Properties:
 
 - Config:      force_list_hidden
 - Env Var:     RCLONE_FTP_FORCE_LIST_HIDDEN
+- Type:        bool
+- Default:     false
+
+#### --ftp-trust-pasv-ip
+
+Trust the IP address in the server's PASV reply.
+
+By default rclone ignores the IP address in the PASV reply and
+makes the data connection to the same host as the control
+connection. Enable this option to trust the IP address in the
+PASV reply instead, which is needed for servers whose PASV reply
+legitimately points at a different host than the control
+connection.
+
+The default is false to prevent a malicious server making direct
+connections to other hosts on your network.
+
+Try this option if transfers hang or fail with connection-refused
+errors after upgrading to >= v1.76.0.
+
+
+Properties:
+
+- Config:      trust_pasv_ip
+- Env Var:     RCLONE_FTP_TRUST_PASV_IP
 - Type:        bool
 - Default:     false
 

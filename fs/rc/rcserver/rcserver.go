@@ -11,8 +11,8 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,10 +25,8 @@ import (
 	"github.com/rclone/rclone/fs/list"
 	"github.com/rclone/rclone/fs/rc"
 	"github.com/rclone/rclone/fs/rc/jobs"
-	"github.com/rclone/rclone/fs/rc/webgui"
 	libhttp "github.com/rclone/rclone/lib/http"
 	"github.com/rclone/rclone/lib/http/serve"
-	"github.com/rclone/rclone/lib/random"
 	"github.com/skratchdot/open-golang/open"
 )
 
@@ -48,6 +46,11 @@ func Start(ctx context.Context, opt *rc.Options) (*Server, error) {
 	return nil, nil
 }
 
+// maxUnauthenticatedBodySize is the largest POST body accepted when
+// the rc server has no authentication. It is kept small as decoding
+// JSON can use many times the size of its input in memory.
+const maxUnauthenticatedBodySize = 64 << 10
+
 // Server contains everything to run the rc server
 type Server struct {
 	ctx            context.Context // for global config
@@ -56,6 +59,7 @@ type Server struct {
 	pluginsHandler http.Handler
 	opt            *rc.Options
 	noAuth         bool // snapshot of opt.NoAuth at startup to prevent runtime mutation
+	crossOrigin    *http.CrossOriginProtection
 }
 
 func newServer(ctx context.Context, opt *rc.Options, mux *http.ServeMux) (*Server, error) {
@@ -65,41 +69,12 @@ func newServer(ctx context.Context, opt *rc.Options, mux *http.ServeMux) (*Serve
 	_ = mime.AddExtensionType(".wasm", "application/wasm")
 	_ = mime.AddExtensionType(".js", "application/javascript")
 
-	cachePath := filepath.Join(config.GetCacheDir(), "webgui")
-	extractPath := filepath.Join(cachePath, "current/build")
 	// File handling
 	if opt.Files != "" {
-		if opt.WebUI {
-			fs.Logf(nil, "--rc-files overrides --rc-web-gui command\n")
-		}
 		fs.Logf(nil, "Serving files from %q", opt.Files)
 		fileHandler = http.FileServer(http.Dir(opt.Files))
 	} else if opt.WebUI {
-		if err := webgui.CheckAndDownloadWebGUIRelease(opt.WebGUIUpdate, opt.WebGUIForceUpdate, opt.WebGUIFetchURL, config.GetCacheDir()); err != nil {
-			fs.Errorf(nil, "Error while fetching the latest release of Web GUI: %v", err)
-		}
-		if opt.NoAuth {
-			fs.Logf(nil, "It is recommended to use web gui with auth.")
-		} else {
-			if opt.Auth.BasicUser == "" && opt.Auth.HtPasswd == "" {
-				opt.Auth.BasicUser = "gui"
-				fs.Infof(nil, "No username specified. Using default username: %s \n", rc.Opt.Auth.BasicUser)
-			}
-			if opt.Auth.BasicPass == "" && opt.Auth.HtPasswd == "" {
-				randomPass, err := random.Password(128)
-				if err != nil {
-					fs.Fatalf(nil, "Failed to make password: %v", err)
-				}
-				opt.Auth.BasicPass = randomPass
-				fs.Infof(nil, "No password specified. Using random password: %s \n", randomPass)
-			}
-		}
-		opt.Serve = true
-
-		fs.Logf(nil, "Serving Web GUI")
-		fileHandler = http.FileServer(http.Dir(extractPath))
-
-		pluginsHandler = http.FileServer(http.Dir(webgui.PluginsPath))
+		return nil, errors.New("--rc-web-gui has been superseded by the `rclone gui` command")
 	}
 
 	s := &Server{
@@ -108,6 +83,19 @@ func newServer(ctx context.Context, opt *rc.Options, mux *http.ServeMux) (*Serve
 		files:          fileHandler,
 		pluginsHandler: pluginsHandler,
 		noAuth:         opt.NoAuth,
+	}
+
+	// Refuse cross-origin POSTs from browsers so a web page can't
+	// drive the rc with form or multipart requests, which browsers
+	// send without a CORS preflight. Origins allowed with
+	// --rc-allow-origin are trusted and "*" trusts them all.
+	if opt.HTTP.AllowOrigin != "*" {
+		s.crossOrigin = http.NewCrossOriginProtection()
+		if opt.HTTP.AllowOrigin != "" {
+			if err := s.crossOrigin.AddTrustedOrigin(opt.HTTP.AllowOrigin); err != nil {
+				fs.Logf(nil, "rc: --rc-allow-origin %q is not a valid origin so cross-origin requests will be refused: %v", opt.HTTP.AllowOrigin, err)
+			}
+		}
 	}
 
 	var err error
@@ -125,6 +113,11 @@ func newServer(ctx context.Context, opt *rc.Options, mux *http.ServeMux) (*Serve
 		middleware.SetHeader("Accept-Ranges", "bytes"),
 		middleware.SetHeader("Server", "rclone/"+fs.Version),
 	)
+
+	// Without auth a DNS rebinding web page could read from the rc
+	if !s.server.UsingAuth() && !slices.Contains(opt.AllowHost, "*") {
+		router.Use(libhttp.MiddlewareLoopbackHost(opt.AllowHost, "--rc-allow-host"))
+	}
 
 	// Add the debug handler which is installed in the default mux.
 	// Only do this if auth is enabled.
@@ -164,13 +157,13 @@ func (s *Server) Serve() error {
 				loginToken := user + ":" + pass
 				parameters := url.Values{}
 				encodedToken := base64.URLEncoding.EncodeToString([]byte(loginToken))
-				fs.Debugf(nil, "login_token %q", encodedToken)
+				fs.Debugf(nil, "login_token %s", fs.RedactValue(fs.GetConfig(s.ctx), encodedToken))
 				parameters.Add("login_token", encodedToken)
 				openURL.RawQuery = parameters.Encode()
 				openURL.RawPath = "/#/login"
 			}
 			// Don't open browser if serving in testing environment or required not to do so.
-			if flag.Lookup("test.v") == nil && !s.opt.WebGUINoOpenBrowser {
+			if flag.Lookup("test.v") == nil {
 				if err := open.Start(openURL.String()); err != nil {
 					fs.Errorf(nil, "Failed to open Web GUI in browser: %v. Manually access it at: %s", err, openURL.String())
 				}
@@ -212,9 +205,70 @@ func (s *Server) handler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// bodyErrorStatus returns the HTTP status for an error reading the request body
+func bodyErrorStatus(err error) int {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusBadRequest
+}
+
+// checkCrossOrigin returns an error if a browser has marked r as
+// coming from an origin which isn't trusted, whatever its method.
+func (s *Server) checkCrossOrigin(r *http.Request) error {
+	if s.crossOrigin == nil {
+		return nil
+	}
+	// Web pages only have http and https origins, so any other scheme
+	// is from an app with an embedded web view, e.g. tauri://localhost.
+	// Browsers set Sec-Fetch-Site on requests from extensions.
+	if r.Header.Get("Sec-Fetch-Site") == "" {
+		if u, err := url.Parse(r.Header.Get("Origin")); err == nil && u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" {
+			return nil
+		}
+	}
+	// Check passes GET, HEAD and OPTIONS without looking at the headers
+	post := *r
+	post.Method = http.MethodPost
+	return s.crossOrigin.Check(&post)
+}
+
+// isJSONContentType returns true if contentType is application/json
+func isJSONContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	return err == nil && mediaType == "application/json"
+}
+
 func (s *Server) handlePost(w http.ResponseWriter, r *http.Request, path string) {
 	ctx := r.Context()
 	contentType := r.Header.Get("Content-Type")
+
+	// A browser won't send application/json cross-origin without a
+	// CORS preflight, which only succeeds for --rc-allow-origin, so
+	// JSON requests with an Origin come from clients which aren't
+	// enforcing the same-origin policy and are let through.
+	if err := s.checkCrossOrigin(r); err != nil && !isJSONContentType(contentType) {
+		writeError(path, rc.Params{}, w, fmt.Errorf("refusing request: %w", err), http.StatusForbidden)
+		return
+	}
+
+	// Find the call and check authorisation before reading the
+	// body so rejected requests can't make the server use memory
+	call := rc.Calls.Get(path)
+	if call == nil {
+		writeError(path, rc.Params{}, w, fmt.Errorf("couldn't find method %q", path), http.StatusNotFound)
+		return
+	}
+	if !s.noAuth && !call.NoAuth && !s.server.UsingAuth() {
+		writeError(path, rc.Params{}, w, fmt.Errorf("authentication must be set up on the rc server to use %q or the --rc-no-auth flag must be in use", path), http.StatusForbidden)
+		return
+	}
+
+	// Without auth anyone who can connect may POST, so bound the
+	// memory a request can make the server use
+	if !s.noAuth && !s.server.UsingAuth() {
+		r.Body = http.MaxBytesReader(w, r.Body, maxUnauthenticatedBodySize)
+	}
 
 	var (
 		contentTypeMediaType string
@@ -234,7 +288,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request, path string)
 		// Parse the POST and URL parameters into r.Form, for others r.Form will be empty value
 		err := r.ParseForm()
 		if err != nil {
-			writeError(path, nil, w, fmt.Errorf("failed to parse form/URL parameters: %w", err), http.StatusBadRequest)
+			writeError(path, nil, w, fmt.Errorf("failed to parse form/URL parameters: %w", err), bodyErrorStatus(err))
 			return
 		}
 		values = r.Form
@@ -258,32 +312,23 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request, path string)
 
 		err := json.NewDecoder(r.Body).Decode(&in)
 		if err != nil {
-			writeError(path, in, w, fmt.Errorf("failed to read input JSON: %w", err), http.StatusBadRequest)
+			status := bodyErrorStatus(err)
+			if status == http.StatusRequestEntityTooLarge {
+				in = nil // don't echo back the partial input
+			}
+			writeError(path, in, w, fmt.Errorf("failed to read input JSON: %w", err), status)
 			return
 		}
 	}
 
 	// Check for Prefer: respond-async header (RFC 7240)
 	preferAsync := false
-	for _, pref := range strings.Split(r.Header.Get("Prefer"), ",") {
+	for pref := range strings.SplitSeq(r.Header.Get("Prefer"), ",") {
 		if strings.EqualFold(strings.TrimSpace(pref), "respond-async") {
 			preferAsync = true
 			in["_async"] = true
 			break
 		}
-	}
-
-	// Find the call
-	call := rc.Calls.Get(path)
-	if call == nil {
-		writeError(path, in, w, fmt.Errorf("couldn't find method %q", path), http.StatusNotFound)
-		return
-	}
-
-	// Check to see if it requires authorisation
-	if !s.noAuth && !call.NoAuth && !s.server.UsingAuth() {
-		writeError(path, in, w, fmt.Errorf("authentication must be set up on the rc server to use %q or the --rc-no-auth flag must be in use", path), http.StatusForbidden)
-		return
 	}
 
 	inOrig := in.Copy()
@@ -298,7 +343,11 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request, path string)
 	}
 
 	fs.Debugf(nil, "rc: %q: with parameters %+v", path, in)
-	job, out, err := jobs.NewJob(ctx, call.Fn, in)
+	newJob := jobs.NewJob
+	if !s.noAuth && !s.server.UsingAuth() {
+		newJob = jobs.NewJobWithoutOptions
+	}
+	job, out, err := newJob(ctx, call.Fn, in)
 	if job != nil {
 		w.Header().Add("x-rclone-jobid", fmt.Sprintf("%d", job.ID))
 	}
@@ -352,51 +401,58 @@ func (s *Server) serveRoot(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkServeRemote returns an error if fsName must not be instantiated on the
-// file-serving (--rc-serve) path given the current authentication state.
+// file-serving (--rc-serve) path.
 //
 // Instantiating a backend from request-supplied configuration can execute
-// commands during initialisation (e.g. webdav bearer_token_command, sftp ssh),
-// read arbitrary local files, or mutate process-wide config via global.*
-// options so shouldn't be done without authentication.
+// commands during initialisation (e.g. webdav bearer_token_command, sftp ssh)
+// or mutate process-wide config via global.* options. A web page can make a
+// browser send a GET, with any credentials the browser holds, without the
+// server being able to tell, so inline remotes and connection string
+// parameters are never allowed here.
+//
+// The exception is :local: without parameters which is the same as a bare
+// local path.
 //
 // authenticated must be true if the request has been authenticated (HTTP auth
 // is configured on the server) or --rc-no-auth was passed to explicitly opt in
-// to running without authentication.
+// to running without authentication. Local paths are only allowed if it is
+// set.
 func checkServeRemote(fsName string, authenticated bool) error {
 	parsed, err := fspath.Parse(fsName)
 	if err != nil {
 		return fmt.Errorf("invalid remote %q: %w", fsName, err)
 	}
 
-	// global.* connection string options mutate process-wide rclone config. Never honour these
-	// from a request-derived remote, even when the request is authenticated
+	// global.* connection string options mutate process-wide rclone config
 	for k := range parsed.Config {
 		if strings.HasPrefix(k, "global.") {
 			return fmt.Errorf("setting %q on a served remote is not allowed", k)
 		}
 	}
 
-	if authenticated {
-		return nil
-	}
-
-	// On an unauthenticated server only allow access to pre-configured named remotes. Reject
-	// inline backend definitions, connection string option overrides and bare local paths
+	isLocal := parsed.Name == "" || parsed.Name == ":local"
 	switch {
-	case parsed.Name == "":
-		return errors.New("serving local paths requires authentication to be set up on the rc server or the --rc-no-auth flag")
-	case strings.HasPrefix(parsed.Name, ":"):
-		return errors.New("serving inline remotes requires authentication to be set up on the rc server or the --rc-no-auth flag")
+	case strings.HasPrefix(parsed.Name, ":") && !isLocal:
+		return errors.New("serving inline remotes is not allowed - use a remote from the config file")
 	case len(parsed.Config) > 0:
-		return errors.New("serving remotes with connection string parameters requires authentication to be set up on the rc server or the --rc-no-auth flag")
+		return errors.New("serving remotes with connection string parameters is not allowed - use a remote from the config file")
+	case isLocal && !authenticated:
+		return errors.New("serving local paths requires authentication to be set up on the rc server or the --rc-no-auth flag")
 	}
 	return nil
 }
 
 func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, path string, fsName string) {
-	// Check we are allowed to instantiate this remote
-	authenticated := s.noAuth || s.server.UsingAuth()
+	// Check we are allowed to instantiate this remote. A web page
+	// doesn't need to read the response for instantiating a remote to
+	// do harm, so cross-origin requests from browsers are restricted
+	// like unauthenticated ones.
+	crossOriginErr := s.checkCrossOrigin(r)
+	authenticated := (s.noAuth || s.server.UsingAuth()) && crossOriginErr == nil
 	if err := checkServeRemote(fsName, authenticated); err != nil {
+		if crossOriginErr != nil {
+			err = fmt.Errorf("%w: %w", err, crossOriginErr)
+		}
 		writeError(path, nil, w, err, http.StatusForbidden)
 		return
 	}
@@ -459,21 +515,6 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request, path string) 
 		s.serveRoot(w, r)
 		return
 	case s.files != nil:
-		if s.opt.WebUI {
-			pluginsMatchResult := webgui.PluginsMatch.FindStringSubmatch(path)
-
-			if len(pluginsMatchResult) > 2 {
-				ok := webgui.ServePluginOK(w, r, pluginsMatchResult)
-				if !ok {
-					r.URL.Path = fmt.Sprintf("/%s/%s/app/build/%s", pluginsMatchResult[1], pluginsMatchResult[2], pluginsMatchResult[3])
-					s.pluginsHandler.ServeHTTP(w, r)
-					return
-				}
-				return
-			} else if webgui.ServePluginWithReferrerOK(w, r, path) {
-				return
-			}
-		}
 		// Serve the files
 		r.URL.Path = "/" + path
 		s.files.ServeHTTP(w, r)
