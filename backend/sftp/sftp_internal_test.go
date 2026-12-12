@@ -10,6 +10,8 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,7 +19,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/pkg/sftp"
 	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/config"
 	"github.com/rclone/rclone/fs/config/configmap"
 	"github.com/rclone/rclone/fs/config/obscure"
 	"github.com/rclone/rclone/fstest/fstests"
@@ -144,6 +148,31 @@ func TestRemoteShellPathEncodesPathOverrideNames(t *testing.T) {
 
 	f.opt.PathOverride = "@/volume"
 	assert.Equal(t, "/volume/srv/root/dir/file\uFF1Aname", f.remoteShellPath("dir/file:name"))
+}
+
+func TestRemoteShellPathRelativePathOverrideLeadingDash(t *testing.T) {
+	f := &Fs{
+		absRoot: "/",
+		opt: Options{
+			Enc:          encoder.Display,
+			PathOverride: "@.",
+		},
+	}
+
+	assert.Equal(t, "./-file", f.remoteShellPath("-file"))
+	assert.Equal(t, "dir/-file", f.remoteShellPath("dir/-file"))
+	assert.Equal(t, "file", f.remoteShellPath("file"))
+
+	f.opt.PathOverride = "."
+	assert.Equal(t, "./-file", f.remoteShellPath("-file"))
+}
+
+func TestDefaultEncodingStandardizesControlCharacters(t *testing.T) {
+	ri, err := fs.Find("sftp")
+	require.NoError(t, err)
+	enc := ri.Options.Get(config.ConfigEncoding).Default.(encoder.MultiEncoder)
+	assert.Equal(t, "a␊b", enc.ToStandardName("a\nb"))
+	assert.Equal(t, "a\nb", enc.FromStandardName("a␊b"))
 }
 
 func TestParseHash(t *testing.T) {
@@ -428,7 +457,7 @@ func TestHostKeyCallbackRefusesAtCap(t *testing.T) {
 		opt:      Options{PinHostKey: true},
 		hostKeys: map[string][][]byte{},
 	}
-	for i := 0; i < maxHostKeys; i++ {
+	for i := range maxHostKeys {
 		algo := fmt.Sprintf("test-algo-%d", i)
 		f.hostKeys[algo] = [][]byte{{byte(i)}}
 	}
@@ -480,7 +509,7 @@ func TestHostKeyCallbackPinHostKeyRace(t *testing.T) {
 	const N = 16
 	pendings := make([]*pendingKey, N)
 	wg.Add(N)
-	for i := 0; i < N; i++ {
+	for i := range N {
 		go func(i int) {
 			defer wg.Done()
 			cb := f.hostKeyCallback(&pendings[i])
@@ -489,7 +518,7 @@ func TestHostKeyCallbackPinHostKeyRace(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	for i := 0; i < N; i++ {
+	for i := range N {
 		require.NotNil(t, pendings[i], "dial %d should have stashed its own key", i)
 		assert.Equal(t, keyBytes, pendings[i].marshalled)
 	}
@@ -631,7 +660,7 @@ func TestCommitHostKeyConcurrent(t *testing.T) {
 	keys := makeTestKeys(t, N)
 	var wg sync.WaitGroup
 	wg.Add(N)
-	for i := 0; i < N; i++ {
+	for i := range N {
 		go func(i int) {
 			defer wg.Done()
 			f.commitHostKey(&pendingKey{
@@ -760,3 +789,64 @@ func (f *Fs) InternalTest(t *testing.T) {
 
 // Check interface
 var _ fstests.InternalTester = (*Fs)(nil)
+
+// fakeSSHClient is an sshClient whose sessions fail every command with runErr
+type fakeSSHClient struct {
+	sshClient
+	runErr error
+}
+
+func (c *fakeSSHClient) NewSession() (sshSession, error) {
+	return &fakeSSHSession{runErr: c.runErr}, nil
+}
+func (c *fakeSSHClient) CanReuse() bool { return true }
+func (c *fakeSSHClient) SendKeepAlive() {}
+func (c *fakeSSHClient) Close() error   { return nil }
+
+// fakeSSHSession is an sshSession which fails every command with runErr
+type fakeSSHSession struct {
+	sshSession
+	runErr error
+}
+
+func (s *fakeSSHSession) SetStdout(io.Writer) {}
+func (s *fakeSSHSession) SetStderr(io.Writer) {}
+func (s *fakeSSHSession) Run(string) error    { return s.runErr }
+func (s *fakeSSHSession) Close() error        { return nil }
+
+// Check a connection is only returned to the pool after a failed command if it still works
+func TestRunChecksConnectionOnError(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		dead       bool
+		wantPooled int
+	}{
+		{"alive", false, 1},
+		{"dead", true, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			clientConn, serverConn := net.Pipe()
+			server := sftp.NewRequestServer(serverConn, sftp.InMemHandler())
+			go func() { _ = server.Serve() }()
+			client, err := sftp.NewClientPipe(clientConn, clientConn)
+			require.NoError(t, err)
+			defer func() {
+				_ = client.Close()
+				_ = server.Close()
+			}()
+			if test.dead {
+				require.NoError(t, serverConn.Close())
+			}
+
+			runErr := &ssh.ExitMissingError{}
+			f := &Fs{pool: []*conn{{
+				sshClient:  &fakeSSHClient{runErr: runErr},
+				sftpClient: client,
+				err:        make(chan error, 1),
+			}}}
+			_, err = f.run(context.Background(), "md5sum file")
+			require.ErrorIs(t, err, runErr)
+			assert.Len(t, f.pool, test.wantPooled)
+		})
+	}
+}

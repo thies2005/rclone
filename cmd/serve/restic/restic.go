@@ -458,6 +458,15 @@ func (s *server) postObject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
+	// With --links the local backend would make this into a symlink, which
+	// could point into another user's private repository. restic never uses
+	// these names.
+	if strings.HasSuffix(remote, fs.LinkSuffix) {
+		fs.Errorf(remote, "Post request: refusing to create a symlink")
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+
 	if s.opt.AppendOnly {
 		unlock := s.lockUpload(remote)
 		defer unlock()
@@ -509,7 +518,11 @@ func (s *server) deleteObject(w http.ResponseWriter, r *http.Request) {
 	o, err := s.newObject(r.Context(), remote)
 	if err != nil {
 		fs.Debugf(remote, "Delete request error: %v", err)
-		http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
+		if errors.Is(err, fs.ErrorObjectNotFound) {
+			http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
+		} else {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		}
 		return
 	}
 

@@ -47,6 +47,10 @@ Use --no-auth to disable authentication entirely:
 
     rclone gui --no-auth
 
+Note that with --no-auth every user and every program on the machine
+can control rclone through the RC API, which is equivalent to shell
+access as the user running rclone.
+
 For more help see [the GUI docs](/gui/).
 
 
@@ -77,6 +81,7 @@ Flags to control the Remote Control API
 ```text
       --rc                                 Enable the remote control server
       --rc-addr stringArray                IPaddress:Port or :Port to bind server to (default localhost:5572)
+      --rc-allow-host stringArray          Extra host name accepted in the Host header of unauthenticated requests over loopback
       --rc-allow-origin string             Origin which cross-domain request (CORS) can be executed from
       --rc-baseurl string                  Prefix for URLs - leave blank for root
       --rc-cert string                     TLS PEM key (concatenation of certificate and CA certificate)
@@ -101,11 +106,6 @@ Flags to control the Remote Control API
       --rc-template string                 User-specified template
       --rc-user string                     User name for authentication
       --rc-user-from-header string         User name from a defined HTTP header
-      --rc-web-fetch-url string            URL to fetch the releases for webgui (default "https://api.github.com/repos/rclone/rclone-webui-react/releases/latest")
-      --rc-web-gui                         Launch WebGUI on localhost
-      --rc-web-gui-force-update            Force update to latest version of web gui
-      --rc-web-gui-no-open-browser         Don't open the browser automatically
-      --rc-web-gui-update                  Check and update to latest version of web gui
 ```
 
 ## See Also

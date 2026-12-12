@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mitchellh/go-homedir"
@@ -119,7 +121,9 @@ var (
 	configPath string
 	cacheDir   string
 	data       Storage
-	dataLoaded bool
+
+	dataLoadedMu sync.Mutex
+	dataLoaded   bool
 )
 
 func init() {
@@ -342,6 +346,9 @@ func SetConfigPath(path string) (err error) {
 // SetData sets new config file storage
 func SetData(newData Storage) {
 	// If no config file, use in-memory config (which is the default)
+	dataLoadedMu.Lock()
+	defer dataLoadedMu.Unlock()
+
 	if configPath == "" {
 		return
 	}
@@ -359,6 +366,10 @@ var ErrorConfigFileNotFound = errors.New("config file not found")
 
 // LoadedData ensures the config file storage is loaded and returns it
 func LoadedData() Storage {
+
+	dataLoadedMu.Lock()
+	defer dataLoadedMu.Unlock()
+
 	if !dataLoaded {
 		// Set RCLONE_CONFIG_DIR for backend config and subprocesses
 		// If empty configPath (in-memory only) the value will be "."
@@ -594,6 +605,12 @@ func updateRemote(ctx context.Context, name string, keyValues rc.Params, opt Upd
 			ephemeral.Set(k, vStr)
 		}
 	}
+	// A token passed in is the one to keep, so don't offer to replace it
+	if _, ok := keyValues[ConfigToken]; ok {
+		if _, ok := choices.Get("config_refresh_token"); !ok {
+			choices.Set("config_refresh_token", "false")
+		}
+	}
 	// Add a getter to make sure ephemeral config is still visible
 	if len(ephemeral) > 0 {
 		m.AddGetter(ephemeral, configmap.PriorityNormal)
@@ -682,10 +699,8 @@ func UnsetRemote(name string, keys ...string) (removed []string, err error) {
 	if GetValue(name, "type") == "" {
 		return nil, fmt.Errorf("remote %q doesn't exist", name)
 	}
-	for _, key := range keys {
-		if key == "type" {
-			return nil, errors.New(`can't unset the "type" of a remote - use "config delete" to remove the whole remote`)
-		}
+	if slices.Contains(keys, "type") {
+		return nil, errors.New(`can't unset the "type" of a remote - use "config delete" to remove the whole remote`)
 	}
 	for _, key := range keys {
 		if FileDeleteKey(name, key) {

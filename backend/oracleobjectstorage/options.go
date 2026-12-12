@@ -257,7 +257,8 @@ to start uploading.`,
 		// so that OSS keys are always valid file names
 		Default: encoder.EncodeInvalidUtf8 |
 			encoder.EncodeSlash |
-			encoder.EncodeDot,
+			encoder.EncodeDot |
+			encoder.EncodeCrLf,
 	}, {
 		Name: "leave_parts_on_error",
 		Help: `If true avoid calling abort upload on a failure, leaving all successfully uploaded parts for manual recovery.
@@ -313,6 +314,7 @@ needed. For more information, see Using Your Own Keys for Server-Side Encryption
 			Value: "",
 			Help:  "None",
 		}},
+		Sensitive: true,
 	}, {
 		Name: "sse_customer_key_sha256",
 		Help: `If using SSE-C, The optional header that specifies the base64-encoded SHA256 hash of the encryption
@@ -323,6 +325,7 @@ Server-Side Encryption (https://docs.cloud.oracle.com/Content/Object/Tasks/using
 			Value: "",
 			Help:  "None",
 		}},
+		Sensitive: true,
 	}, {
 		Name: "sse_kms_key_id",
 		Help: `if using your own master key in vault, this header specifies the
@@ -334,6 +337,7 @@ Please note only one of sse_customer_key_file|sse_customer_key|sse_kms_key_id is
 			Value: "",
 			Help:  "None",
 		}},
+		Sensitive: true,
 	}, {
 		Name: "sse_customer_algorithm",
 		Help: `If using SSE-C, the optional header that specifies "AES256" as the encryption algorithm.
