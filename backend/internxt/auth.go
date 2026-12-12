@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	mrand "math/rand"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -22,6 +24,36 @@ import (
 	"github.com/rclone/rclone/lib/oauthutil"
 	"golang.org/x/oauth2"
 )
+
+type sessionConfig struct {
+	base configmap.Getter
+	mu   sync.RWMutex
+	data configmap.Simple
+}
+
+func (c *sessionConfig) Get(key string) (string, bool) {
+	c.mu.RLock()
+	value, ok := c.data.Get(key)
+	c.mu.RUnlock()
+	if ok {
+		return value, true
+	}
+	return c.base.Get(key)
+}
+
+func (c *sessionConfig) Set(key, value string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.data.Set(key, value)
+}
+
+func authConfig(name string, m configmap.Mapper) configmap.Mapper {
+	section, _, _ := strings.Cut(name, "{")
+	if fs.ConfigFileHasSection(section) {
+		return m
+	}
+	return &sessionConfig{base: m, data: make(configmap.Simple)}
+}
 
 type userInfo struct {
 	RootFolderID string

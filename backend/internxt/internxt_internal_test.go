@@ -194,6 +194,47 @@ func TestFindFileIgnoresStale(t *testing.T) {
 	assert.Equal(t, "uuid-renamed", file.UUID)
 }
 
+func TestAuthConfig(t *testing.T) {
+	hasSection, get, set := fs.ConfigFileHasSection, fs.ConfigFileGet, fs.ConfigFileSet
+	t.Cleanup(func() {
+		fs.ConfigFileHasSection, fs.ConfigFileGet, fs.ConfigFileSet = hasSection, get, set
+	})
+	file := configmap.Simple{"type": "internxt"}
+	fs.ConfigFileHasSection = func(name string) bool { return name == "file" }
+	fs.ConfigFileGet = func(name, key string) (string, bool) {
+		require.Equal(t, "file", name)
+		return file.Get(key)
+	}
+	fs.ConfigFileSet = func(name, key, value string) error {
+		require.Equal(t, "file", name)
+		file.Set(key, value)
+		return nil
+	}
+	t.Setenv("RCLONE_CONFIG_ENV_EMAIL", "audit@example.invalid")
+	t.Setenv("RCLONE_CONFIG_ENV_TOKEN", `{"access_token":"initial"}`)
+
+	env := fs.ConfigMap("internxt", nil, "env", nil)
+	session := authConfig("env", env)
+	email, _ := session.Get("email")
+	assert.Equal(t, "audit@example.invalid", email)
+	session.Set("mnemonic", "obscured")
+	mnemonic, _ := session.Get("mnemonic")
+	assert.Equal(t, "obscured", mnemonic)
+	for _, token := range []string{"bootstrap", "renewed"} {
+		require.NoError(t, oauthutil.PutToken("env", session, &oauth2.Token{AccessToken: token}, false))
+		got, err := oauthutil.GetToken("env", session)
+		require.NoError(t, err)
+		assert.Equal(t, token, got.AccessToken)
+	}
+	initial, err := oauthutil.GetToken("env", env)
+	require.NoError(t, err)
+	assert.Equal(t, "initial", initial.AccessToken)
+
+	persistent := authConfig("file{abcde}", fs.ConfigMap("internxt", nil, "file", nil))
+	persistent.Set("mnemonic", "persisted")
+	assert.Equal(t, "persisted", file["mnemonic"])
+}
+
 func TestInitTokenRenewerAndShutdown(t *testing.T) {
 	t.Parallel()
 

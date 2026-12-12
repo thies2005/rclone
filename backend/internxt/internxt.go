@@ -357,7 +357,7 @@ func doBootstrapLogin(ctx context.Context, name string, m configmap.Mapper, opt 
 		return fmt.Errorf("failed to save token: %w", err)
 	}
 
-	fs.Infof(name, "Bootstrap login succeeded, mnemonic and token saved to config")
+	fs.Infof(name, "Bootstrap login succeeded")
 	return nil
 }
 
@@ -403,6 +403,7 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 		return nil, fmt.Errorf("internxt: upload cutoff: %w", err)
 	}
 
+	m = authConfig(name, m)
 	if opt.Mnemonic == "" {
 		fs.Infof(name, "No mnemonic found in config, performing login to obtain one")
 		err := doBootstrapLogin(ctx, name, m, opt)
@@ -479,9 +480,9 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 		if parseErr == nil {
 			f.cfg.Token = result.NewToken
 			if saveErr := oauthutil.PutToken(name, m, oauthToken, false); saveErr != nil {
-				fs.Debugf(f, "Failed to save refreshed token from getUserInfo: %v", saveErr)
+				fs.Debugf(f, "Failed to store refreshed token from getUserInfo: %v", saveErr)
 			} else {
-				fs.Debugf(f, "Saved refreshed token from getUserInfo, new expiry: %v", oauthToken.Expiry)
+				fs.Debugf(f, "Stored refreshed token from getUserInfo, new expiry: %v", oauthToken.Expiry)
 			}
 		}
 	}
